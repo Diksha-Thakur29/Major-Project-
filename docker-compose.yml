@@ -1,0 +1,85 @@
+version: "3.9"
+
+services:
+
+  # ── MQTT Broker (Mosquitto) ────────────────────────────────────────────────
+  mqtt:
+    image: eclipse-mosquitto:2.0
+    container_name: parking_mqtt
+    ports:
+      - "1883:1883"
+      - "9001:9001"      # WebSocket (for browser MQTT clients)
+    volumes:
+      - ./deploy/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - ./deploy/mosquitto_password:/mosquitto/config/password_file
+      - mqtt_data:/mosquitto/data
+      - mqtt_log:/mosquitto/log
+    restart: unless-stopped
+
+  # ── Backend (FastAPI) ──────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: parking_backend
+    env_file: ./backend/.env
+    environment:
+      - DATABASE_URL=sqlite:////data/parking.db
+      - MQTT_BROKER=mqtt
+      - AI_SERVICE_URL=http://ai_service:8001
+    ports:
+      - "8000:8000"
+    volumes:
+      - backend_data:/data
+    depends_on:
+      - mqtt
+    restart: unless-stopped
+
+  # ── AI Inference Service ───────────────────────────────────────────────────
+  ai_service:
+    build:
+      context: ./ai_service
+      dockerfile: Dockerfile
+    container_name: parking_ai
+    environment:
+      - BACKEND_URL=http://backend:8000
+      - MODEL_PATH=/models/model.pkl
+    ports:
+      - "8001:8001"
+    volumes:
+      - ai_models:/models
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  # ── Gateway Bridge ─────────────────────────────────────────────────────────
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    container_name: parking_gateway
+    environment:
+      - MQTT_BROKER=mqtt
+      - BACKEND_URL=http://backend:8000
+      - BACKEND_API_KEY=dev-secret-key-change-me
+    depends_on:
+      - mqtt
+      - backend
+    restart: unless-stopped
+
+  # ── Web Dashboard (Nginx) ──────────────────────────────────────────────────
+  dashboard:
+    image: nginx:alpine
+    container_name: parking_dashboard
+    ports:
+      - "3000:80"
+    volumes:
+      - ./dashboard:/usr/share/nginx/html:ro
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    restart: unless-stopped
+
+volumes:
+  mqtt_data:
+  mqtt_log:
+  backend_data:
+  ai_models:
